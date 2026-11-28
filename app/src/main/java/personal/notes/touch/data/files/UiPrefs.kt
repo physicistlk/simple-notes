@@ -142,5 +142,9 @@ class UiPrefs(private val file: File) {
 
     companion object {
         const val KEY_EXPORT_INCLUDE_MARGINS = "export_include_margins"
+        const val KEY_PDF_READING_TINT = "pdf_reading_tint"
+        const val KEY_PDF_SINGLE_FIT_WIDTH = "pdf_single_fit_width"
+
+        fun noteZoomKey(noteId: String): String = "note_zoom_$noteId"
     }
 }

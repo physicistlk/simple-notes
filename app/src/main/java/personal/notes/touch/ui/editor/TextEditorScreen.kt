@@ -280,12 +280,10 @@ fun TextEditorScreen(
                     Column {
                         TopAppBar(
                             navigationIcon = {
-                                IconButton(
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
                                     onClick = { viewModel.saveNow { onBackClick() } },
-                                    modifier = Modifier
-                                        .padding(start = 4.dp)
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                    modifier = Modifier.padding(start = 4.dp),
+                                    buttonSize = 38.dp
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -434,7 +432,10 @@ fun TextEditorScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                 }
 
-                                IconButton(onClick = { viewModel.toggleFindBar() }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = { viewModel.toggleFindBar() },
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Search,
                                         contentDescription = "Find and replace",
@@ -442,10 +443,13 @@ fun TextEditorScreen(
                                     )
                                 }
 
-                                IconButton(onClick = {
-                                    viewModel.saveNow()
-                                    showReferences = true
-                                }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = {
+                                        viewModel.saveNow()
+                                        showReferences = true
+                                    },
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Link,
                                         contentDescription = "References",
@@ -457,10 +461,13 @@ fun TextEditorScreen(
                                     )
                                 }
 
-                                IconButton(onClick = {
-                                    viewModel.saveNow()
-                                    showOpenBeside = true
-                                }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = {
+                                        viewModel.saveNow()
+                                        showOpenBeside = true
+                                    },
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.VerticalSplit,
                                         contentDescription = "Open beside",
@@ -468,7 +475,12 @@ fun TextEditorScreen(
                                     )
                                 }
 
-                                IconButton(onClick = { viewModel.toggleReadOnly() }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = { viewModel.toggleReadOnly() },
+                                    selected = isReadOnly,
+                                    selectedContainerColor = Color(0x1FD97706),
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
                                     Icon(
                                         imageVector = if (isReadOnly) Icons.Default.Lock else Icons.Default.LockOpen,
                                         contentDescription = if (isReadOnly) "Read-only mode" else "Editable mode",
@@ -476,10 +488,13 @@ fun TextEditorScreen(
                                     )
                                 }
 
-                                IconButton(onClick = {
-                                    viewModel.saveNow()
-                                    showExportDialog = true
-                                }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = {
+                                        viewModel.saveNow()
+                                        showExportDialog = true
+                                    },
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = "Export Note",
@@ -487,7 +502,10 @@ fun TextEditorScreen(
                                     )
                                 }
 
-                                IconButton(onClick = { viewModel.saveNow() }) {
+                                personal.notes.touch.ui.components.SquircleTopBarButton(
+                                    onClick = { viewModel.saveNow() },
+                                    modifier = Modifier.padding(start = 2.dp, end = 4.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Save Note",

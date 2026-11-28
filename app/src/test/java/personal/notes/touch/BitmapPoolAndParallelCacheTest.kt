@@ -100,6 +100,25 @@ class BitmapPoolAndParallelCacheTest {
         assertTrue("BitmapUtils must parallelize thumbnail tile decode", bitmapUtils.contains("async(tileDecodeDispatcher)"))
     }
 
+    @Test
+    fun pdfReadingTintAndSinglePageFitMathWorkAcrossAspectRatios() {
+        assertEquals(personal.notes.touch.util.PdfReadingTint.DAY, personal.notes.touch.util.PdfReadingTint.fromPref(null))
+        assertEquals(personal.notes.touch.util.PdfReadingTint.DAY, personal.notes.touch.util.PdfReadingTint.fromPref("unknown"))
+        assertEquals(personal.notes.touch.util.PdfReadingTint.SEPIA, personal.notes.touch.util.PdfReadingTint.fromPref("sepia"))
+        assertEquals(personal.notes.touch.util.PdfReadingTint.NIGHT, personal.notes.touch.util.PdfReadingTint.fromPref("NIGHT"))
+        assertNull(personal.notes.touch.util.PdfReadingTint.DAY.androidColorFilter())
+
+        // Portrait page (0.707) on landscape tablet (1600x900): Fit Page fits by height, Fit Width fills width
+        val fitPageW = personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(1600f, 900f, 0.707f, fitWidth = false)
+        assertEquals(900f * 0.707f, fitPageW, 1e-3f)
+        val fitWidthW = personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(1600f, 900f, 0.707f, fitWidth = true)
+        assertEquals(1600f, fitWidthW, 1e-3f)
+
+        // 16:9 landscape slide on portrait screen (800x1400): Fit Page fits by width
+        val slideFitPageW = personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(800f, 1400f, 16f / 9f, fitWidth = false)
+        assertEquals(800f, slideFitPageW, 1e-3f)
+    }
+
     private fun resolveRepoRoot(): File {
         val cwd = File(System.getProperty("user.dir") ?: ".")
         return if (File(cwd, "app/src/main").isDirectory) cwd else cwd.parentFile ?: cwd

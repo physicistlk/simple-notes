@@ -484,10 +484,14 @@ fun CanvasScreen(
     /** The swatch the colour popup belongs to (only that one shows it). */
     var colorPopupChipVert by remember { mutableIntStateOf(-1) }
 
+    var pdfTextMode by remember { mutableStateOf(false) }
+
     val isInfinite = (note?.pageType ?: "infinite") == "infinite"
     /** An infinite canvas is endless: no page frame, no desk, no edge. */
     val isInfiniteNote = note?.pageType == "infinite"
-    val isContinuous = uiState.pageTurningMode == 0 || isInfiniteNote
+    val isPdfNote = note?.pageType == "pdf"
+    val isPdfSinglePageSnap = isPdfNote && uiState.pageTurningMode != 0 && !pdfTextMode
+    val isContinuous = uiState.pageTurningMode == 0 || isInfiniteNote || (isPdfNote && !pdfTextMode)
     val isHorizontal = uiState.pageTurningDirection == 1
 
     var continuousScale by remember { mutableFloatStateOf(1f) }
@@ -509,6 +513,41 @@ fun CanvasScreen(
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
     var readerViewportWidthPx by remember { mutableFloatStateOf(screenWidthPx) }
+    var readerViewportHeightPx by remember { mutableFloatStateOf(screenHeightPx) }
+    var pdfReadingTint by remember { mutableStateOf(personal.notes.touch.util.PdfReadingTint.DAY) }
+    var pdfSingleFitWidth by remember { mutableStateOf(false) }
+    val pdfPageAspects = remember(viewModel.noteId) { mutableStateMapOf<Int, Float>() }
+    var zoomPrefsRestored by remember(viewModel.noteId) { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel.noteId, isPdfNote) {
+        if (!isPdfNote) return@LaunchedEffect
+        val (savedTint, savedFitWidth, savedZoom) = withContext(Dispatchers.IO) {
+            val prefs = viewModel.fileStore.uiPrefs()
+            val tint = personal.notes.touch.util.PdfReadingTint.fromPref(
+                prefs.getString(personal.notes.touch.data.files.UiPrefs.KEY_PDF_READING_TINT, "day")
+            )
+            val fitW = prefs.getBoolean(personal.notes.touch.data.files.UiPrefs.KEY_PDF_SINGLE_FIT_WIDTH, false)
+            val z = prefs.getFloat(personal.notes.touch.data.files.UiPrefs.noteZoomKey(viewModel.noteId), 1f)
+            Triple(tint, fitW, z)
+        }
+        pdfReadingTint = savedTint
+        pdfSingleFitWidth = savedFitWidth
+        if (!zoomPrefsRestored && !isPdfSinglePageSnap && savedZoom in 0.5f..5.0f) {
+            continuousScale = savedZoom
+        }
+        zoomPrefsRestored = true
+    }
+
+    LaunchedEffect(viewModel.noteId, isPdfNote, isPdfSinglePageSnap, continuousScale, zoomPrefsRestored) {
+        if (!isPdfNote || isPdfSinglePageSnap || !zoomPrefsRestored) return@LaunchedEffect
+        kotlinx.coroutines.delay(400L)
+        withContext(Dispatchers.IO) {
+            viewModel.fileStore.uiPrefs().putFloat(
+                personal.notes.touch.data.files.UiPrefs.noteZoomKey(viewModel.noteId),
+                continuousScale.coerceIn(0.5f, 5.0f)
+            )
+        }
+    }
     var marginLabelActive by remember { mutableStateOf(false) }
     var marginLabelActivityTick by remember { mutableIntStateOf(0) }
     val hasMarginGuides = !isInfiniteNote &&
@@ -549,7 +588,7 @@ fun CanvasScreen(
     // F-10 PDF text selection: whether the current vector page has extractable
     // text, whether the Text tool is in selection mode, and the live selection.
     var pdfTextAvailable by remember { mutableStateOf(false) }
-    var pdfTextMode by remember { mutableStateOf(false) }
+    // PDF text selection mode (hoisted above isContinuous)
     var pdfSelection by remember { mutableStateOf<PdfTextSelectionInfo?>(null) }
     var showTextMenuHoriz by remember { mutableStateOf(false) }
     var showTextMenuVert by remember { mutableStateOf(false) }
@@ -2737,10 +2776,11 @@ fun CanvasScreen(
                         // Left Action Group
                         Row(
                             modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             // Back
-                            IconButton(onClick = saveAndExit) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(onClick = saveAndExit) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = "Back to Notes",
@@ -2749,7 +2789,10 @@ fun CanvasScreen(
                             }
 
                             // Left Thumbnail Sidebar Toggle
-                            IconButton(onClick = { viewModel.toggleThumbnailDrawer() }) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
+                                onClick = { viewModel.toggleThumbnailDrawer() },
+                                selected = uiState.isThumbnailDrawerOpen
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.ViewSidebar,
                                     contentDescription = "Page Thumbnails",
@@ -2758,7 +2801,7 @@ fun CanvasScreen(
                             }
 
                             // Undo
-                            IconButton(
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
                                 onClick = {
                                     val continuous = continuousMode
                                     if (!continuous || !inkController.undo()) {
@@ -2775,7 +2818,7 @@ fun CanvasScreen(
                             }
 
                             // Redo
-                            IconButton(
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
                                 onClick = {
                                     val continuous = continuousMode
                                     if (!continuous || !inkController.redo()) {
@@ -2794,7 +2837,7 @@ fun CanvasScreen(
                             // Zoom / Reset / Center live in the auto-fading top-center
                             // HUD pill across all note types and modes.
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
 
                             // Note Title Pill (Clickable -> Change note name)
                             //
@@ -2840,9 +2883,9 @@ fun CanvasScreen(
                             }
 
                             // One-tap tabs collapse / expand toggle arrow (▲ / ▼)
-                            IconButton(
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
                                 onClick = { viewModel.setShowTabs(!showTabsState) },
-                                modifier = Modifier.size(28.dp).padding(start = 2.dp)
+                                buttonSize = 30.dp
                             ) {
                                 Icon(
                                     imageVector = if (showTabsState) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -2884,9 +2927,12 @@ fun CanvasScreen(
                         }
 
                         // Right Action Group
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             // Switch to Text Editor
-                            IconButton(onClick = {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(onClick = {
                                 scope.launch {
                                     flushCurrentNote()
                                     onOpenEditorClick(viewModel.noteId)
@@ -2900,7 +2946,7 @@ fun CanvasScreen(
                             }
 
                             // Insert New Page (Works for infinite, A4, and PDF; inserts a blank sheet after current page)
-                            IconButton(onClick = {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(onClick = {
                                 scope.launch {
                                     inkController.releaseSessionSuspend()
                                     val currentBmp = if (isContinuous) null else canvasViewRef?.getBackingBitmap()
@@ -2931,10 +2977,13 @@ fun CanvasScreen(
                             }
 
                             // Search Outline / Chapters / Go to Page
-                            IconButton(onClick = {
-                                showSearchSheet = true
-                                isSearchSheetExpanded = true
-                            }) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
+                                onClick = {
+                                    showSearchSheet = true
+                                    isSearchSheetExpanded = true
+                                },
+                                selected = showSearchSheet
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = "Search / Go to Page",
@@ -2943,7 +2992,7 @@ fun CanvasScreen(
                             }
 
                             // History / Clock
-                            IconButton(onClick = {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(onClick = {
                                 android.widget.Toast.makeText(context, "Note history: All changes are saved locally", android.widget.Toast.LENGTH_SHORT).show()
                             }) {
                                 Icon(
@@ -2954,18 +3003,21 @@ fun CanvasScreen(
                             }
 
                             // Layers panel toggle
-                            IconButton(onClick = {
-                                if (PdfModeReconciliationPolicy.resolveLayerEntryTarget(isInfiniteNote) ==
-                                    PdfModeReconciliationPolicy.LayerEntryTarget.INFINITE_DRAWING_ONLY
-                                ) {
-                                    showLayerPanel = !showLayerPanel
-                                    showLayersPanel = false
-                                } else {
-                                    showLayersPanel = !showLayersPanel
-                                    showLayerPanel = false
-                                }
-                                layerActionIndex = -1
-                            }) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
+                                onClick = {
+                                    if (PdfModeReconciliationPolicy.resolveLayerEntryTarget(isInfiniteNote) ==
+                                        PdfModeReconciliationPolicy.LayerEntryTarget.INFINITE_DRAWING_ONLY
+                                    ) {
+                                        showLayerPanel = !showLayerPanel
+                                        showLayersPanel = false
+                                    } else {
+                                        showLayersPanel = !showLayersPanel
+                                        showLayerPanel = false
+                                    }
+                                    layerActionIndex = -1
+                                },
+                                selected = showLayersPanel || showLayerPanel
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Layers,
                                     contentDescription = "Layers",
@@ -2974,7 +3026,7 @@ fun CanvasScreen(
                             }
 
                             // Import Image
-                            IconButton(onClick = { imagePickerLauncher.launch("image/*") }) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(onClick = { imagePickerLauncher.launch("image/*") }) {
                                 Icon(
                                     imageVector = Icons.Default.Image,
                                     contentDescription = "Import Image",
@@ -2983,7 +3035,10 @@ fun CanvasScreen(
                             }
 
                             // Tools & Settings (Right Drawer Toggle)
-                            IconButton(onClick = { viewModel.toggleToolsPanel() }) {
+                            personal.notes.touch.ui.components.SquircleTopBarButton(
+                                onClick = { viewModel.toggleToolsPanel() },
+                                selected = uiState.isToolsPanelOpen
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = "Tools & Settings",
@@ -3588,14 +3643,117 @@ fun CanvasScreen(
 
                 // Continuous page overlay when continuous mode is active
                 if (isContinuous) {
+                    LaunchedEffect(isPdfSinglePageSnap) {
+                        if (isPdfSinglePageSnap) {
+                            continuousScale = 1f
+                            continuousPanX = 0f
+                            continuousPanY = 0f
+                            scrollToContinuousPage(viewModel.currentPageIndex.value)
+                        }
+                    }
+
+                    // Background prefetch of neighbor PDF pages (pageIndex - 1, pageIndex + 1)
+                    // into PdfDocumentCache's LRU render cache + aspect-ratio warm-up so page
+                    // turns and Single-Page snap sizing are instantaneous.
+                    LaunchedEffect(
+                        isContinuous,
+                        isPdfNote,
+                        currentPageIndex,
+                        continuousZoomBucket,
+                        pages.size,
+                        readerViewportWidthPx,
+                        readerViewportHeightPx,
+                        isPdfSinglePageSnap,
+                        pdfSingleFitWidth
+                    ) {
+                        if (!isContinuous || !isPdfNote || pages.isEmpty()) return@LaunchedEffect
+                        val aspectWindow = ((currentPageIndex - 2).coerceAtLeast(0))..
+                            ((currentPageIndex + 2).coerceAtMost(pages.lastIndex))
+                        withContext(Dispatchers.IO) {
+                            for (i in aspectWindow) {
+                                val p = pages.getOrNull(i) ?: continue
+                                if (p.pdfSourcePath.isNotEmpty() && p.pdfPageIndex >= 0) {
+                                    val ratio = PageAspectCache.default.getOrLoad(
+                                        p.pdfSourcePath,
+                                        p.pdfPageIndex,
+                                        fallback = PdfPageGeometry.DEFAULT_ASPECT
+                                    ) {
+                                        pdfDocCache.withDocument(p.pdfSourcePath) { doc ->
+                                            doc.pageSize(p.pdfPageIndex)
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        pdfPageAspects[i] = ratio
+                                    }
+                                }
+                            }
+                        }
+                        kotlinx.coroutines.delay(120L)
+                        val neighbors = listOf(currentPageIndex + 1, currentPageIndex - 1)
+                            .filter { it in pages.indices }
+                        if (neighbors.isEmpty()) return@LaunchedEffect
+                        val padPx = with(density) { 24.dp.toPx() }
+                        val availW = (readerViewportWidthPx - padPx).coerceAtLeast(1f)
+                        val availH = (readerViewportHeightPx - padPx).coerceAtLeast(1f)
+                        withContext(Dispatchers.IO) {
+                            kotlinx.coroutines.coroutineScope {
+                                neighbors.forEach { nIdx ->
+                                    val nPage = pages.getOrNull(nIdx) ?: return@forEach
+                                    if (nPage.pdfSourcePath.isEmpty() || nPage.pdfPageIndex < 0) return@forEach
+                                    launch {
+                                        val aspect = PageAspectCache.default.get(
+                                            nPage.pdfSourcePath,
+                                            nPage.pdfPageIndex
+                                        ) ?: PdfPageGeometry.DEFAULT_ASPECT
+                                        val baseW = if (isPdfSinglePageSnap) {
+                                            personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(
+                                                availW, availH, aspect, pdfSingleFitWidth
+                                            )
+                                        } else {
+                                            screenWidthPx
+                                        }
+                                        val desiredW = (baseW * continuousScale * continuousZoomBucket)
+                                            .roundToInt()
+                                            .coerceIn(1, MAX_PAGE_RENDER_WIDTH_PX)
+                                        renderContinuousPage(
+                                            page = nPage,
+                                            pageIndex = nIdx,
+                                            noteId = viewModel.noteId,
+                                            pdfDocCache = pdfDocCache,
+                                            repository = viewModel.repository,
+                                            desiredWidthPx = desiredW,
+                                            includeInk = PdfModeReconciliationPolicy.continuousPdfRenderIncludesInk()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+                    val colSnapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(
+                        lazyListState = continuousColState
+                    )
+                    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+                    val rowSnapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(
+                        lazyListState = continuousRowState
+                    )
+                    val defaultListFling = androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+
                     val pageWidthDp = with(density) { (screenWidthPx * continuousScale).toDp() }
                     val pageHeightDp = with(density) { (screenHeightPx * continuousScale).toDp() }
+                    val latestIsPdfSinglePageSnap by androidx.compose.runtime.rememberUpdatedState(isPdfSinglePageSnap)
+                    val latestIsHorizontal by androidx.compose.runtime.rememberUpdatedState(isHorizontal)
+                    val latestAllowSingleFingerHorizPan by androidx.compose.runtime.rememberUpdatedState(
+                        inkSettings.readingMode || inkSettings.stylusOnly
+                    )
 
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .onSizeChanged { size ->
                                 if (size.width > 0) readerViewportWidthPx = size.width.toFloat()
+                                if (size.height > 0) readerViewportHeightPx = size.height.toFloat()
                             }
                             .onGloballyPositioned { canvasOriginInRoot = it.positionInRoot() }
                     ) {
@@ -3619,11 +3777,22 @@ fun CanvasScreen(
                                     // the gesture has to see them first
                                     // (PointerEventPass.Initial) - and it may
                                     // only take over when a SECOND finger
-                                    // arrives (never 1 palm + 1 stylus), so a
-                                    // one finger scroll still scrolls the list.
+                                    // arrives (never 1 palm + 1 stylus), OR for
+                                    // 1-finger horizontal margin pan in PDF
+                                    // Single-Page snap mode.
+                                    val touchSlop = viewConfiguration.touchSlop
                                     awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
+                                        val firstDown = awaitFirstDown(requireUnconsumed = false)
                                         var twoFingers = false
+                                        var singleFingerHorizPan = false
+                                        var lastSinglePos = firstDown.position
+                                        val canWatchSingleHorizPan =
+                                            latestIsPdfSinglePageSnap &&
+                                                !latestIsHorizontal &&
+                                                firstDown.type == PointerType.Touch &&
+                                                latestAllowSingleFingerHorizPan &&
+                                                !inkController.isDrawing &&
+                                                !inkController.isManipulatingLasso
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Initial)
                                             val hasStylus = event.changes.any {
@@ -3636,7 +3805,59 @@ fun CanvasScreen(
                                                 twoFingers = true
                                                 break
                                             }
-                                            if (event.changes.none { it.pressed }) break
+                                            if (hasStylus || event.changes.none { it.pressed }) break
+                                            if (canWatchSingleHorizPan && touchCount == 1 && !inkController.isDrawing && !inkController.isManipulatingLasso) {
+                                                val ch = event.changes.firstOrNull { it.id == firstDown.id }
+                                                if (ch != null && ch.pressed) {
+                                                    val dx = ch.position.x - firstDown.position.x
+                                                    val dy = ch.position.y - firstDown.position.y
+                                                    if (kotlin.math.abs(dx) > touchSlop &&
+                                                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f
+                                                    ) {
+                                                        singleFingerHorizPan = true
+                                                        val stepX = ch.position.x - lastSinglePos.x
+                                                        lastSinglePos = ch.position
+                                                        ch.consume()
+                                                        currentHandleReaderTransform(
+                                                            ch.position,
+                                                            androidx.compose.ui.geometry.Offset(stepX, 0f),
+                                                            1f
+                                                        )
+                                                        break
+                                                    } else if (kotlin.math.abs(dy) > touchSlop) {
+                                                        // Vertical swipe: let LazyColumn snap-fling handle page change
+                                                        break
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (singleFingerHorizPan) {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val hasStylus = event.changes.any {
+                                                    it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                                                }
+                                                if (hasStylus) break
+                                                val pressedTouches = event.changes.filter {
+                                                    it.pressed && it.type == PointerType.Touch
+                                                }
+                                                if (pressedTouches.size >= 2) {
+                                                    twoFingers = true
+                                                    break
+                                                }
+                                                val ch = event.changes.firstOrNull { it.id == firstDown.id } ?: break
+                                                if (!ch.pressed) break
+                                                val stepX = ch.position.x - lastSinglePos.x
+                                                lastSinglePos = ch.position
+                                                ch.consume()
+                                                if (stepX != 0f) {
+                                                    currentHandleReaderTransform(
+                                                        ch.position,
+                                                        androidx.compose.ui.geometry.Offset(stepX, 0f),
+                                                        1f
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (!twoFingers) return@awaitEachGesture
 
@@ -3795,16 +4016,43 @@ fun CanvasScreen(
                                 androidx.compose.foundation.lazy.LazyRow(
                                     state = continuousRowState,
                                     modifier = Modifier.fillMaxSize(),
+                                    flingBehavior = if (isPdfSinglePageSnap) rowSnapFling else defaultListFling,
                                     userScrollEnabled = !inkController.isDrawing && !inkController.isManipulatingLasso,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (isInfiniteNote) 0.dp else 16.dp),
-                                    contentPadding = if (isInfiniteNote) androidx.compose.foundation.layout.PaddingValues(0.dp) else androidx.compose.foundation.layout.PaddingValues(16.dp)
+                                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (isInfiniteNote || isPdfSinglePageSnap) 0.dp else 16.dp),
+                                    contentPadding = if (isInfiniteNote || isPdfSinglePageSnap) androidx.compose.foundation.layout.PaddingValues(0.dp) else androidx.compose.foundation.layout.PaddingValues(16.dp)
                                 ) {
                                     items(items = pages, key = { it.id }) { page ->
                                         val idx = pages.indexOf(page)
+                                        val padPx = with(density) { 24.dp.toPx() }
+                                        val availW = (readerViewportWidthPx - padPx).coerceAtLeast(1f)
+                                        val availH = (readerViewportHeightPx - padPx).coerceAtLeast(1f)
+                                        val pageAspect = if (isPdfSinglePageSnap) {
+                                            pdfPageAspects[idx]
+                                                ?: PageAspectCache.default.get(page.pdfSourcePath, page.pdfPageIndex)
+                                                ?: PdfPageGeometry.DEFAULT_ASPECT
+                                        } else {
+                                            PdfPageGeometry.DEFAULT_ASPECT
+                                        }
+                                        val fitWidthPx = if (isPdfSinglePageSnap) {
+                                            personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(
+                                                availW, availH, pageAspect, pdfSingleFitWidth
+                                            ) * continuousScale
+                                        } else {
+                                            0f
+                                        }
+                                        val fitHeightDp = if (isPdfSinglePageSnap) {
+                                            with(density) { (fitWidthPx / pageAspect).toDp() }
+                                        } else {
+                                            pageHeightDp
+                                        }
+                                        val expandRowMargin = isPdfSinglePageSnap &&
+                                            !isInfiniteNote &&
+                                            ContinuousPageGeometry.marginFor(note?.pageType) > 0f
                                         Box(
                                             modifier = Modifier
-                                                .requiredHeight(pageHeightDp)
+                                                .then(if (isPdfSinglePageSnap) Modifier.fillParentMaxWidth() else Modifier)
+                                                .requiredHeight(fitHeightDp)
                                                 // An infinite page has no edge:
                                                 // its box is the visible canvas,
                                                 // not a rectangle with the
@@ -3836,6 +4084,8 @@ fun CanvasScreen(
                                                 panOffsetX = continuousPanX,
                                                 panOffsetY = continuousPanY,
                                                 pageType = note?.pageType ?: "infinite",
+                                                expandMarginBox = expandRowMargin,
+                                                pdfReadingTint = pdfReadingTint,
                                                 viewportWidthPx = readerViewportWidthPx,
                                                 canvasOriginXProvider = { canvasOriginInRoot.x },
                                                 marginLabelAlphaProvider = { marginLabelAlpha },
@@ -3877,6 +4127,7 @@ fun CanvasScreen(
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     state = continuousColState,
                                     modifier = Modifier.fillMaxSize(),
+                                    flingBehavior = if (isPdfSinglePageSnap) colSnapFling else defaultListFling,
                                     userScrollEnabled = !inkController.isDrawing && !inkController.isManipulatingLasso,
                                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (isInfiniteNote) 0.dp else 16.dp),
                                     contentPadding = if (isInfiniteNote) androidx.compose.foundation.layout.PaddingValues(0.dp) else androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp, horizontal = 16.dp),
@@ -3923,6 +4174,7 @@ fun CanvasScreen(
                                                         panOffsetX = continuousPanX,
                                                         panOffsetY = continuousPanY,
                                                         pageType = note?.pageType ?: "infinite",
+                                                        pdfReadingTint = pdfReadingTint,
                                                         viewportWidthPx = readerViewportWidthPx,
                                                         canvasOriginXProvider = { canvasOriginInRoot.x },
                                                         marginLabelAlphaProvider = { marginLabelAlpha },
@@ -3970,19 +4222,43 @@ fun CanvasScreen(
                                     continuousPanX = continuousPanX,
                                     continuousScale = continuousScale
                                 )
+                                val expandPdfMarginBox = !isInfiniteNote &&
+                                    ContinuousPageGeometry.marginFor(note?.pageType) > 0f
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     state = continuousColState,
                                     modifier = Modifier.fillMaxSize(),
+                                    flingBehavior = if (isPdfSinglePageSnap) colSnapFling else defaultListFling,
                                     userScrollEnabled = !inkController.isDrawing && !inkController.isManipulatingLasso,
-                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (isInfiniteNote) 0.dp else 16.dp),
-                                    contentPadding = if (isInfiniteNote) androidx.compose.foundation.layout.PaddingValues(0.dp) else androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp, horizontal = 16.dp),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (isInfiniteNote || isPdfSinglePageSnap) 0.dp else 16.dp),
+                                    contentPadding = if (isInfiniteNote || isPdfSinglePageSnap) androidx.compose.foundation.layout.PaddingValues(0.dp) else androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp, horizontal = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     items(items = pages, key = { it.id }) { page ->
                                         val idx = pages.indexOf(page)
+                                        val slotPageWidthDp = if (isPdfSinglePageSnap) {
+                                            val padPx = with(density) { 24.dp.toPx() }
+                                            val availW = (readerViewportWidthPx - padPx).coerceAtLeast(1f)
+                                            val availH = (readerViewportHeightPx - padPx).coerceAtLeast(1f)
+                                            val pageAspect = pdfPageAspects[idx]
+                                                ?: PageAspectCache.default.get(page.pdfSourcePath, page.pdfPageIndex)
+                                                ?: PdfPageGeometry.DEFAULT_ASPECT
+                                            val fitW = personal.notes.touch.util.PdfReadingTint.fitSinglePageWidthPx(
+                                                availW, availH, pageAspect, pdfSingleFitWidth
+                                            )
+                                            with(density) { (fitW * continuousScale).toDp() }
+                                        } else {
+                                            pageWidthDp
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .requiredWidth(pageWidthDp)
+                                                .then(
+                                                    if (isPdfSinglePageSnap && !pdfSingleFitWidth && continuousScale <= 1.05f) {
+                                                        Modifier.fillParentMaxHeight()
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .requiredWidth(if (expandPdfMarginBox) slotPageWidthDp * 3f else slotPageWidthDp)
                                                 // An infinite page has no edge:
                                                 // its box is the visible canvas,
                                                 // not a rectangle with the
@@ -4014,6 +4290,8 @@ fun CanvasScreen(
                                                 panOffsetX = continuousPanX,
                                                 panOffsetY = continuousPanY,
                                                 pageType = note?.pageType ?: "infinite",
+                                                expandMarginBox = expandPdfMarginBox,
+                                                pdfReadingTint = pdfReadingTint,
                                                 viewportWidthPx = readerViewportWidthPx,
                                                 canvasOriginXProvider = { canvasOriginInRoot.x },
                                                 marginLabelAlphaProvider = { marginLabelAlpha },
@@ -8070,6 +8348,97 @@ fun CanvasScreen(
                                                         .height(34.dp)
                                                 )
 
+                                                if (isPdfNote) {
+                                                    if (isSingleMode) {
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Text(
+                                                            text = "Single Page Fit",
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Normal,
+                                                            color = Color(0xFF333333),
+                                                            textAlign = TextAlign.Center,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                        Spacer(modifier = Modifier.height(2.dp))
+                                                        LiquidMorphSegmentedToggle(
+                                                            leftLabel = "Fit Page",
+                                                            rightLabel = "Fit Width",
+                                                            isRightSelected = pdfSingleFitWidth,
+                                                            accentColor = OrangePrimary,
+                                                            enabled = true,
+                                                            onSelectLeft = {
+                                                                pdfSingleFitWidth = false
+                                                                continuousScale = 1f
+                                                                scope.launch(Dispatchers.IO) {
+                                                                    viewModel.fileStore.uiPrefs().putBoolean(
+                                                                        personal.notes.touch.data.files.UiPrefs.KEY_PDF_SINGLE_FIT_WIDTH,
+                                                                        false
+                                                                    )
+                                                                }
+                                                            },
+                                                            onSelectRight = {
+                                                                pdfSingleFitWidth = true
+                                                                continuousScale = 1f
+                                                                scope.launch(Dispatchers.IO) {
+                                                                    viewModel.fileStore.uiPrefs().putBoolean(
+                                                                        personal.notes.touch.data.files.UiPrefs.KEY_PDF_SINGLE_FIT_WIDTH,
+                                                                        true
+                                                                    )
+                                                                }
+                                                            },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(34.dp)
+                                                        )
+                                                    }
+
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = "PDF Paper Theme",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Normal,
+                                                        color = Color(0xFF333333),
+                                                        textAlign = TextAlign.Center,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        personal.notes.touch.util.PdfReadingTint.entries.forEach { tintOption ->
+                                                            val selected = pdfReadingTint == tintOption
+                                                            Surface(
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = if (selected) OrangePrimary.copy(alpha = 0.14f) else Color(0xFFF3F4F6),
+                                                                border = if (selected) BorderStroke(1.dp, OrangePrimary) else null,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(32.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .clickable {
+                                                                        pdfReadingTint = tintOption
+                                                                        scope.launch(Dispatchers.IO) {
+                                                                            viewModel.fileStore.uiPrefs().putString(
+                                                                                personal.notes.touch.data.files.UiPrefs.KEY_PDF_READING_TINT,
+                                                                                tintOption.prefValue
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Text(
+                                                                        text = tintOption.label,
+                                                                        fontSize = 12.sp,
+                                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                                        color = if (selected) OrangePrimary else Color(0xFF444444)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
 
                                                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -10513,6 +10882,13 @@ fun ContinuousPageView(
     panOffsetY: Float = 0f,
     /** The type of the note's pages ("infinite", "a4", "pdf"). */
     pageType: String = if (isInfinite) "infinite" else "a4",
+    /**
+     * When true on a page type with margins (PDF), expands this composable's
+     * layout & hit-test box to `3x` page width so strokes can start directly in
+     * the left/right margins and Offscreen eraser layers never clip at the page edge.
+     */
+    expandMarginBox: Boolean = false,
+    pdfReadingTint: personal.notes.touch.util.PdfReadingTint = personal.notes.touch.util.PdfReadingTint.DAY,
     viewportWidthPx: Float = 0f,
     canvasOriginXProvider: () -> Float = { 0f },
     marginLabelAlphaProvider: () -> Float = { 0f },
@@ -10624,56 +11000,29 @@ fun ContinuousPageView(
         return ink.pageRectFor(pageIndex, boxWidth, boxHeight, pageRatioOf())
     }
 
+    val marginFactor = if (expandMarginBox && !isInfinite) ContinuousPageGeometry.marginFor(pageType) else 0f
+    val widthMultiplier = 1f + 2f * marginFactor
+
     BoxWithConstraints(
         modifier = modifier
             // An infinite page has no edge: its box is the visible canvas,
             // not a rectangle with the aspect ratio of the saved bitmap.
-            // A fixed page has a margin on both sides: its box is wider than
-            // the page (the page plus a quarter of its width on each side).
+            // When expandMarginBox is true for PDF pages, the outer box spans
+            // the full 3x margin width while keeping the exact page height.
             .then(
                 if (isInfinite) {
                     Modifier
                 } else {
                     Modifier.aspectRatio(
-                        ContinuousPageGeometry.boxRatio(pageType, pageRatio)
+                        ContinuousPageGeometry.boxRatio(pageType, pageRatio) * widthMultiplier
                     )
                 }
             )
-            .onGloballyPositioned { coords ->
-                pageBox.pageIndex = pageIndex
-                pageBox.originX = coords.positionInRoot().x
-                pageBox.originY = coords.positionInRoot().y
-                pageBox.width = coords.size.width
-                pageBox.height = coords.size.height
-                if (isCurrentPage) {
-                    onPageBox(pageBox)
-                    // The page image sits inside the box (a fixed page has a
-                    // margin, an infinite page is fitted into it), so the
-                    // maps have to describe that rect and not the whole box.
-                    val rect = pageRectOf(pageIndex, pageBox.width.toFloat(), pageBox.height.toFloat())
-                    publishPageMap(
-                        pageBox = pageBox,
-                        pageIndex = pageIndex,
-                        pageRect = rect,
-                        pageWidth = readerLayers.entry(pageIndex)?.pageWidth ?: 0,
-                        pageHeight = readerLayers.entry(pageIndex)?.pageHeight ?: 0,
-                        onPageMapping = onPageMapping
-                    )
-                    // The glass samples the page image: it needs the map of
-                    // the image, not of the ink space.
-                    publishImageMap(
-                        pageBox = pageBox,
-                        pageIndex = pageIndex,
-                        pageRect = rect,
-                        imageWidth = pageImageWidth,
-                        imageHeight = pageImageHeight,
-                        onImageMapping = onImageMapping
-                    )
-                }
-            }
-            .clickable { onClick() }
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        val displayWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        val pageWidthDpLocal = maxWidth / widthMultiplier
+        val displayWidthPx = with(LocalDensity.current) { pageWidthDpLocal.toPx() }
         // The page is drawn at displayWidthPx * zoom screen pixels, so the PDF
         // is rendered at that width: pinching up reveals detail instead of
         // upscaling a fixed low-resolution bitmap (P1 audit). The caller
@@ -10802,6 +11151,34 @@ fun ContinuousPageView(
 
         LaunchedEffect(page.id, page.updatedAt, renderWidthKey, noteId, savedGeneration) {
             ink.refreshBackground(page, pageIndex, desiredWidthPx)
+            val includeInk = PdfModeReconciliationPolicy.continuousPdfRenderIncludesInk()
+            if (isVector && !includeInk) {
+                val exactKey = "${page.pdfSourcePath}#${page.pdfPageIndex}@$desiredWidthPx"
+                val cached = pdfDocCache.getRenderedPage(exactKey)
+                if (cached != null && !cached.isRecycled) {
+                    pageBitmap = cached
+                    loadCompleted = true
+                    return@LaunchedEffect
+                }
+                // Progressive fast render: if we have no bitmap yet on a cold page,
+                // render a quick 360px preview immediately so fast scrolling never
+                // flashes a blank white box before the full-res render arrives.
+                if (pageBitmap == null && desiredWidthPx > 420) {
+                    val fastBmp = withContext(Dispatchers.IO) {
+                        try {
+                            renderContinuousPage(
+                                page, pageIndex, noteId, pdfDocCache, repository, 360,
+                                includeInk = false
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (fastBmp != null && !fastBmp.isRecycled && pageBitmap == null) {
+                        pageBitmap = fastBmp
+                    }
+                }
+            }
             // Let a pinch settle on its final bucket before allocating a
             // full-page bitmap; an intermediate key cancels this coroutine
             // while it is still cancellable (a native pdfium render is not).
@@ -10811,7 +11188,7 @@ fun ContinuousPageView(
                     if (isVector) {
                         renderContinuousPage(
                             page, pageIndex, noteId, pdfDocCache, repository, desiredWidthPx,
-                            includeInk = PdfModeReconciliationPolicy.continuousPdfRenderIncludesInk()
+                            includeInk = includeInk
                         )
                     } else {
                         // Legacy raster page: decode at the width actually
@@ -10833,14 +11210,50 @@ fun ContinuousPageView(
             else -> pageBitmap
         }
 
-        // The desk: the part of the box that is not the page is not paper.
-        // The user writes in it, so it has to look like the desk (the grey
-        // of the reader), not like the document.
-        if (!isInfinite) {
-            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(color = Color(0xFFEEEEEE))
+        // Centered page-only container (exact page width/height, without margins)
+        // so page bed, PDF bitmap, Single-Page strokes, search highlights, floating
+        // image layers, and page border stay strictly aligned to the PDF sheet.
+        Box(
+            modifier = Modifier
+                .width(pageWidthDpLocal)
+                .fillMaxHeight()
+                .onGloballyPositioned { coords ->
+                    pageBox.pageIndex = pageIndex
+                    pageBox.originX = coords.positionInRoot().x
+                    pageBox.originY = coords.positionInRoot().y
+                    pageBox.width = coords.size.width
+                    pageBox.height = coords.size.height
+                    if (isCurrentPage) {
+                        onPageBox(pageBox)
+                        val rect = pageRectOf(pageIndex, pageBox.width.toFloat(), pageBox.height.toFloat())
+                        publishPageMap(
+                            pageBox = pageBox,
+                            pageIndex = pageIndex,
+                            pageRect = rect,
+                            pageWidth = readerLayers.entry(pageIndex)?.pageWidth ?: 0,
+                            pageHeight = readerLayers.entry(pageIndex)?.pageHeight ?: 0,
+                            onPageMapping = onPageMapping
+                        )
+                        publishImageMap(
+                            pageBox = pageBox,
+                            pageIndex = pageIndex,
+                            pageRect = rect,
+                            imageWidth = pageImageWidth,
+                            imageHeight = pageImageHeight,
+                            onImageMapping = onImageMapping
+                        )
+                    }
+                }
+        ) {
+        val pdfPagePaint = remember(pdfReadingTint, isVector) {
+            android.graphics.Paint(
+                android.graphics.Paint.FILTER_BITMAP_FLAG or
+                    android.graphics.Paint.ANTI_ALIAS_FLAG
+            ).apply {
+                colorFilter = if (isVector) pdfReadingTint.androidColorFilter() else null
             }
         }
+        val paperBedColor = if (isVector) pdfReadingTint.paperBedColor() else Color.White
 
         // White page bed: an erased raster pixel has to show paper, not the
         // reader's grey backdrop. It covers the page only - the margin
@@ -10856,7 +11269,7 @@ fun ContinuousPageView(
                 val rect = pageRectOf(pageIndex, size.width, size.height)
                 if (rect.empty) return@Canvas
                 drawRect(
-                    color = Color.White,
+                    color = paperBedColor,
                     topLeft = androidx.compose.ui.geometry.Offset(
                         rect.left * size.width,
                         rect.top * size.height
@@ -10975,7 +11388,7 @@ fun ContinuousPageView(
                     rect.bottom * size.height
                 )
                 drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawBitmap(shown, null, dest, layerPaint)
+                    canvas.nativeCanvas.drawBitmap(shown, null, dest, pdfPagePaint)
                 }
             }
         }
@@ -11164,6 +11577,7 @@ fun ContinuousPageView(
                 )
             }
         }
+        } // end centered page-only Box
 
         // The annotation layers of the page: the writing of the user lives on
         // them, and they reach out to the left and to the right of the page -
@@ -11209,16 +11623,20 @@ fun ContinuousPageView(
                 ) {
                     val _revision = ink.revision
                     val _previewRev = if (liveEraser != null && ink.livePageIndex == pageIndex) ink.previewRevision else 0
-                    val rect = ink.layerRectFor(pageIndex, size.width, size.height, pageRatioOf())
+                    val pageW = size.width / widthMultiplier
+                    val marginPx = pageW * marginFactor
+                    val rect = ink.layerRectFor(pageIndex, pageW, size.height, pageRatioOf())
                     if (rect.empty) return@Canvas
                     val dest = android.graphics.RectF(
-                        rect.left * size.width,
+                        rect.left * pageW,
                         rect.top * size.height,
-                        rect.right * size.width,
+                        rect.right * pageW,
                         rect.bottom * size.height
                     )
                     drawIntoCanvas { canvas ->
                         val native = canvas.nativeCanvas
+                        val save = native.save()
+                        if (marginPx != 0f) native.translate(marginPx, 0f)
                         saved.forEach { bitmap ->
                             if (!bitmap.isRecycled) {
                                 native.drawBitmap(bitmap, null, dest, layerPaint)
@@ -11233,7 +11651,7 @@ fun ContinuousPageView(
                                 val bitmap = placement.tiles.tile(tx, ty) ?: return@tileLoop
                                 if (bitmap.isRecycled) return@tileLoop
                                 val tile = LayerTileMapping.tileRect(
-                                    grid, tx, ty, rect, size.width, size.height
+                                    grid, tx, ty, rect, pageW, size.height
                                 )
                                 if (tile.empty) return@tileLoop
                                 native.drawBitmap(
@@ -11247,8 +11665,9 @@ fun ContinuousPageView(
                             }
                         }
                         if (liveEraser != null) {
-                            ink.drawLiveEraserCut(native, liveEraser, size.width, size.height)
+                            ink.drawLiveEraserCut(native, liveEraser, pageW, size.height)
                         }
+                        native.restoreToCount(save)
                     }
                 }
             }
@@ -11278,19 +11697,19 @@ fun ContinuousPageView(
                 ) {
                     val _revision = ink.revision
                     val _previewRev = if (liveEraser != null && ink.livePageIndex == pageIndex) ink.previewRevision else 0
+                    val pageW = size.width / widthMultiplier
+                    val marginPx = pageW * marginFactor
                     drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val save = native.save()
+                        if (marginPx != 0f) native.translate(marginPx, 0f)
                         if (pageType == "a4") {
-                            canvas.save()
-                            canvas.clipRect(0f, 0f, size.width, size.height)
-                            ink.drawLayerOps(
-                                canvas.nativeCanvas, pageIndex, layer, size.width, size.height
-                            )
-                            canvas.restore()
-                        } else {
-                            ink.drawLayerOps(
-                                canvas.nativeCanvas, pageIndex, layer, size.width, size.height
-                            )
+                            native.clipRect(0f, 0f, pageW, size.height)
                         }
+                        ink.drawLayerOps(
+                            native, pageIndex, layer, pageW, size.height
+                        )
+                        native.restoreToCount(save)
                     }
                 }
             }
@@ -11306,22 +11725,33 @@ fun ContinuousPageView(
             val _previewRevision = if (ink.livePageIndex == pageIndex) ink.previewRevision else 0
             val _laserRevision = ink.laserRevision
             val _lassoRevision = if (ink.lassoPageIndex == pageIndex || ink.lassoPageIndex == -1) ink.lassoRevision else 0
-            // The strokes are normalised to the box: the session has to know
-            // the size of the box (the zoom changed it).
-            ink.updateGeometry(pageIndex, size.width, size.height)
+            val pageW = size.width / widthMultiplier
+            val marginPx = pageW * marginFactor
+            // The strokes are normalised to the page box: the session has to know
+            // the size of the page box (the zoom changed it).
+            ink.updateGeometry(pageIndex, pageW, size.height)
             drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                val save = native.save()
+                if (marginPx != 0f) native.translate(marginPx, 0f)
                 if (pageType == "a4") {
-                    canvas.save()
-                    canvas.clipRect(0f, 0f, size.width, size.height)
-                    ink.drawPreview(canvas.nativeCanvas, pageIndex, size.width, size.height, includeLasso = false)
-                    canvas.restore()
-                    ink.drawLassoOverlayForPage(canvas.nativeCanvas, pageIndex, size.width, size.height, scale = 1f)
+                    val clipSave = native.save()
+                    native.clipRect(0f, 0f, pageW, size.height)
+                    ink.drawPreview(native, pageIndex, pageW, size.height, includeLasso = false)
+                    native.restoreToCount(clipSave)
+                    ink.drawLassoOverlayForPage(native, pageIndex, pageW, size.height, scale = 1f)
                 } else {
-                    ink.drawPreview(canvas.nativeCanvas, pageIndex, size.width, size.height)
+                    ink.drawPreview(native, pageIndex, pageW, size.height)
                 }
+                native.restoreToCount(save)
             }
         }
 
+        Box(
+            modifier = Modifier
+                .width(pageWidthDpLocal)
+                .fillMaxHeight()
+        ) {
         if (!isInfinite && ContinuousPageGeometry.marginFor(pageType) > 0f) {
             val localDensity = LocalDensity.current
             val guideLineColor = Color(0xFF94A3B8).copy(alpha = 0.38f)
@@ -11449,6 +11879,7 @@ fun ContinuousPageView(
                 )
             }
         }
+        } // end centered margin-guides + page-number Box
 
         // Stylus input goes to the ink engine; fingers fall through to the
         // reader (scroll, pinch, tap-to-open). This is what makes writing in
@@ -11477,22 +11908,23 @@ fun ContinuousPageView(
                         if (isStylus) onStylusDetected()
                         val isAllowedPointer = isStylus || (!inkSettings.stylusOnly && down.type == PointerType.Touch)
                         if (size.width <= 0 || size.height <= 0) return@awaitEachGesture
+                        val pageW = size.width.toFloat() / widthMultiplier
+                        val pageH = size.height.toFloat()
+                        val marginPx = pageW * marginFactor
 
                         // The laser pointer: a dot follows the pointer, nothing
                         // is written to the page. It works with a finger as
                         // well, in every mode.
                         if (inkSettings.isLaserPointer) {
-                            val lBoxW = size.width.toFloat()
-                            val lBoxH = size.height.toFloat()
-                            ink.updateLaser(pageIndex, down.position.x / lBoxW, down.position.y / lBoxH)
+                            ink.updateLaser(pageIndex, (down.position.x - marginPx) / pageW, down.position.y / pageH)
                             down.consume()
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 for (hist in change.historical) {
-                                    ink.updateLaser(pageIndex, hist.position.x / lBoxW, hist.position.y / lBoxH)
+                                    ink.updateLaser(pageIndex, (hist.position.x - marginPx) / pageW, hist.position.y / pageH)
                                 }
-                                ink.updateLaser(pageIndex, change.position.x / lBoxW, change.position.y / lBoxH)
+                                ink.updateLaser(pageIndex, (change.position.x - marginPx) / pageW, change.position.y / pageH)
                                 change.consume()
                                 if (change.changedToUpIgnoreConsumed()) break
                             }
@@ -11501,10 +11933,8 @@ fun ContinuousPageView(
                         }
 
                         val preHitLassoHandle = if (inkSettings.tool == CanvasTool.LASSO || inkSettings.tool == CanvasTool.SELECT) {
-                            val bw = size.width.toFloat()
-                            val bh = size.height.toFloat()
-                            ink.updateGeometry(pageIndex, bw, bh)
-                            ink.hitTestLassoHandle(pageIndex, down.position.x, down.position.y, bw, bh, scale = 1f)
+                            ink.updateGeometry(pageIndex, pageW, pageH)
+                            ink.hitTestLassoHandle(pageIndex, down.position.x - marginPx, down.position.y, pageW, pageH, scale = 1f)
                         } else {
                             LassoHandle.NONE
                         }
@@ -11528,9 +11958,9 @@ fun ContinuousPageView(
                         }
 
                         if (inkSettings.tool == CanvasTool.LASSO || inkSettings.tool == CanvasTool.SELECT) {
-                            val boxW = size.width.toFloat()
-                            val boxH = size.height.toFloat()
-                            val downX = down.position.x
+                            val boxW = pageW
+                            val boxH = pageH
+                            val downX = down.position.x - marginPx
                             val downY = down.position.y
                             ink.updateGeometry(pageIndex, boxW, boxH)
 
@@ -11610,7 +12040,7 @@ fun ContinuousPageView(
                                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                                 val curAngle = kotlin.math.atan2(
                                                     (change.position.y - cy).toDouble(),
-                                                    (change.position.x - cx).toDouble()
+                                                    ((change.position.x - marginPx) - cx).toDouble()
                                                 ).toFloat()
                                                 ink.lassoRotateTo(
                                                     pageIndex,
@@ -11637,7 +12067,7 @@ fun ContinuousPageView(
                                                 val f = ContinuousStrokeTransformMath.proportionalScaleFactor(
                                                     startXNorm = downX / boxW,
                                                     startYNorm = downY / boxH,
-                                                    curXNorm = change.position.x / boxW,
+                                                    curXNorm = (change.position.x - marginPx) / boxW,
                                                     curYNorm = change.position.y / boxH,
                                                     anchorXNorm = boundsNorm.left,
                                                     anchorYNorm = boundsNorm.top,
@@ -11665,7 +12095,7 @@ fun ContinuousPageView(
                                                     bounds = boundsNorm,
                                                     startXNorm = downX / boxW,
                                                     startYNorm = downY / boxH,
-                                                    curXNorm = change.position.x / boxW,
+                                                    curXNorm = (change.position.x - marginPx) / boxW,
                                                     curYNorm = change.position.y / boxH
                                                 )
                                                 if (spec != null) {
@@ -11785,7 +12215,7 @@ fun ContinuousPageView(
                                         aborted = true
                                         break
                                     }
-                                    loop.add(Pair(change.position.x, change.position.y))
+                                    loop.add(Pair(change.position.x - marginPx, change.position.y))
                                     ink.lassoUpdatePath(pageIndex, loop, boxW, boxH)
                                     change.consume()
                                     if (change.changedToUpIgnoreConsumed()) break
@@ -11823,11 +12253,11 @@ fun ContinuousPageView(
                         down.consume()
                         onActivatePage()
                         onClick()
-                        val boxW = size.width.toFloat()
-                        val boxH = size.height.toFloat()
+                        val boxW = pageW
+                        val boxH = pageH
                         // The enclosing container is already offset on screen by continuousPanX/Y,
-                        // so down.position is already in this page box's local coordinate space.
-                        val x = down.position.x / boxW
+                        // and marginPx shifts the 3x margin box origin to the page's left edge.
+                        val x = (down.position.x - marginPx) / boxW
                         val y = down.position.y / boxH
                         val started = ink.beginStroke(
                             page = page,
@@ -11861,14 +12291,14 @@ fun ContinuousPageView(
                                 ink.cancelStroke()
                                 break
                             }
-                            val curX = change.position.x / boxW
+                            val curX = (change.position.x - marginPx) / boxW
                             val curY = change.position.y / boxH
                             val tiltNow = personal.notes.touch.StylusTiltTracker.currentTiltRad
                             @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                             val hist = change.historical
                             for (hIdx in 0 until hist.size) {
                                 val hp = hist[hIdx].position
-                                ink.extendStroke(hp.x / boxW, hp.y / boxH, change.pressure, inkSettings, tiltNow)
+                                ink.extendStroke((hp.x - marginPx) / boxW, hp.y / boxH, change.pressure, inkSettings, tiltNow)
                             }
                             if (change.changedToUpIgnoreConsumed()) {
                                 ink.endStroke(curX, curY, change.pressure, inkSettings, tiltNow)
